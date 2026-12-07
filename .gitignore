@@ -7,7 +7,7 @@ server/dist/
 client/dist/
 
 # Vault pessoal do usuário (separado do código)
-vault/
+/vault/
 
 # Ambiente e logs
 .env
