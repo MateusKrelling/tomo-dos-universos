@@ -15,8 +15,8 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory="$REPO_DIR"
-ExecStart="$NODE_BIN" "$REPO_DIR/server/dist/index.js"
+WorkingDirectory=$REPO_DIR
+ExecStart=$NODE_BIN "$REPO_DIR/server/dist/index.js"
 Restart=on-failure
 RestartSec=3
 Environment=PORT=3333
