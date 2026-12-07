@@ -1,0 +1,19 @@
+{
+  "name": "tomo-dos-universos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tomo dos Universos — Estúdio pessoal de escrita multi-universos com Wiki e Grafo de Conhecimento",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm --workspace=server run dev\" \"npm --workspace=client run dev\"",
+    "build": "npm --workspace=client run build && npm --workspace=server run build",
+    "start": "node server/dist/index.js",
+    "typecheck": "npm --workspace=server run typecheck && npm --workspace=client run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
