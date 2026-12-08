@@ -692,4 +692,29 @@ export class VaultIndexer extends EventEmitter {
       tags: Array.from(tagSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
     };
   }
+
+  public async saveAsset(universe: string, originalName: string, data: Buffer): Promise<string> {
+    const ext = path.extname(originalName).toLowerCase() || '.png';
+    const baseRaw = path.basename(originalName, path.extname(originalName));
+    const safeBase = baseRaw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'imagem';
+
+    let candidateRel = `_assets/${safeBase}${ext}`;
+    let counter = 1;
+    while (true) {
+      const fullPath = this.resolveSafePath(universe, candidateRel);
+      try {
+        await fs.access(fullPath);
+        candidateRel = `_assets/${safeBase}-${counter}${ext}`;
+        counter++;
+      } catch {
+        await fs.mkdir(path.dirname(fullPath), { recursive: true });
+        await fs.writeFile(fullPath, data);
+        return candidateRel;
+      }
+    }
+  }
 }

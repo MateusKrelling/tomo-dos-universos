@@ -159,3 +159,35 @@ Como esta regra funciona no universo.
 export function getTemplateById(id?: string): NoteTemplate {
   return NOTE_TEMPLATES.find((t) => t.id === id) ?? NOTE_TEMPLATES[0];
 }
+
+export function buildFrontmatterHeader(templateId: string, extraTags: string[] = []): string {
+  const tpl = getTemplateById(templateId);
+  const sample = tpl.content('Título');
+  const cleanExtra = extraTags.map((t) => t.trim().replace(/^#/, '')).filter(Boolean);
+
+  if (sample.startsWith('---\n')) {
+    const endIdx = sample.indexOf('\n---', 3);
+    if (endIdx !== -1) {
+      let fmBlock = sample.slice(0, endIdx + 4);
+      if (cleanExtra.length > 0) {
+        const tagsMatch = fmBlock.match(/tags:\s*\[([^\]]*)\]/);
+        if (tagsMatch) {
+          const existing = tagsMatch[1]
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const merged = Array.from(new Set([...existing, ...cleanExtra]));
+          fmBlock = fmBlock.replace(/tags:\s*\[[^\]]*\]/, `tags: [${merged.join(', ')}]`);
+        } else {
+          fmBlock = fmBlock.replace(/\n---$/, `\ntags: [${cleanExtra.join(', ')}]\n---`);
+        }
+      }
+      return `${fmBlock}\n\n`;
+    }
+  }
+
+  if (cleanExtra.length > 0) {
+    return `---\ntags: [${cleanExtra.join(', ')}]\n---\n\n`;
+  }
+  return '';
+}

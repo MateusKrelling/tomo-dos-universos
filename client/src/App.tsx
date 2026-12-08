@@ -11,6 +11,7 @@ import {
   PanelRight,
   Plus,
   Search,
+  Upload,
 } from 'lucide-react';
 import { api } from './api';
 import {
@@ -29,6 +30,7 @@ import { BacklinksPanel } from './components/BacklinksPanel';
 import { SearchModal } from './components/SearchModal';
 import { GraphView } from './components/GraphView';
 import { NewNoteModal } from './components/NewNoteModal';
+import { ImportModal } from './components/ImportModal';
 
 const makeTabId = (universe: string, path: string) => `${universe}::${path}`;
 
@@ -60,6 +62,7 @@ export default function App() {
     open: false,
     folder: '',
   });
+  const [importOpen, setImportOpen] = useState<boolean>(false);
 
   const loadUniverseData = useCallback(async (universe: string) => {
     if (!universe) return;
@@ -430,6 +433,14 @@ export default function App() {
                 <button
                   className="icon-btn"
                   style={{ padding: 4 }}
+                  onClick={() => setImportOpen(true)}
+                  title="Upload / Importar arquivos existentes"
+                >
+                  <Upload size={15} />
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ padding: 4 }}
                   onClick={() => void handleCreateFolder('')}
                   title="Nova pasta"
                 >
@@ -512,6 +523,21 @@ export default function App() {
         initialFolder={newNoteModal.folder}
         onClose={() => setNewNoteModal({ open: false, folder: '' })}
         onCreate={(title, folder, tplId) => void handleCreateNote(title, folder, tplId)}
+      />
+
+      <ImportModal
+        open={importOpen}
+        templates={templates}
+        onClose={() => setImportOpen(false)}
+        onImport={async (payload) => {
+          if (!currentUniverse) return;
+          const res = await api.importFiles(currentUniverse, payload);
+          await loadUniverseData(currentUniverse);
+          await refreshUniverses();
+          if (res.imported.length > 0) {
+            await openNoteInPane(currentUniverse, res.imported[0], focusedPane, true, 'edit');
+          }
+        }}
       />
 
       {graphOpen && currentUniverse && (

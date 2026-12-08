@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { VaultIndexer } from '../vault/VaultIndexer.js';
-import { NOTE_TEMPLATES, getTemplateById } from '../templates.js';
+import { NOTE_TEMPLATES, buildFrontmatterHeader, getTemplateById } from '../templates.js';
 
 export function createApiRouter(indexer: VaultIndexer): Router {
   const router = Router();
@@ -244,6 +244,80 @@ export function createApiRouter(indexer: VaultIndexer): Router {
       }
       const linked = await indexer.linkMention(universe, sourcePath, targetTitle);
       res.json({ ok: linked });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Upload image/asset into universe _assets/
+  router.post('/universes/:universe/assets', async (req: Request, res: Response) => {
+    try {
+      const universe = String(req.params.universe);
+      const { filename, dataBase64 } = req.body as { filename?: string; dataBase64?: string };
+      if (!filename || !dataBase64) {
+        res.status(400).json({ error: 'filename e dataBase64 são obrigatórios.' });
+        return;
+      }
+      const base64Clean = dataBase64.replace(/^data:[^;]+;base64,/, '');
+      const buffer = Buffer.from(base64Clean, 'base64');
+      const assetPath = await indexer.saveAsset(universe, filename, buffer);
+      res.status(201).json({
+        path: assetPath,
+        url: `/api/universes/${encodeURIComponent(universe)}/asset?path=${encodeURIComponent(assetPath)}`,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Serve image/asset from universe
+  router.get('/universes/:universe/asset', (req: Request, res: Response) => {
+    try {
+      const universe = String(req.params.universe);
+      const relPath = String(req.query.path ?? '');
+      if (!relPath) {
+        res.status(400).json({ error: 'Parâmetro path é obrigatório.' });
+        return;
+      }
+      const fullPath = indexer.resolveSafePath(universe, relPath);
+      res.sendFile(fullPath);
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
+  });
+
+  // Import existing .md/.txt files with standard frontmatter header + tags
+  router.post('/universes/:universe/import', async (req: Request, res: Response) => {
+    try {
+      const universe = String(req.params.universe);
+      const { folder = '', templateId = 'blank', extraTags = [], files = [] } = req.body as {
+        folder?: string;
+        templateId?: string;
+        extraTags?: string[];
+        files?: Array<{ name: string; content: string }>;
+      };
+      if (!Array.isArray(files) || files.length === 0) {
+        res.status(400).json({ error: 'Nenhum arquivo enviado para importação.' });
+        return;
+      }
+
+      const cleanFolder = folder.trim().replace(/^\/+|\/+$/g, '');
+      const header = buildFrontmatterHeader(templateId, extraTags);
+      const imported: string[] = [];
+
+      for (const file of files) {
+        const rawName = file.name.trim();
+        if (!rawName) continue;
+        const baseName = rawName.replace(/\.(md|markdown|txt)$/i, '');
+        const relPath = cleanFolder ? `${cleanFolder}/${baseName}.md` : `${baseName}.md`;
+
+        const hasFrontmatter = file.content.startsWith('---\n') || file.content.startsWith('---\r\n');
+        const finalContent = hasFrontmatter || !header ? file.content : `${header}${file.content}`;
+        await indexer.writeNote(universe, relPath, finalContent);
+        imported.push(relPath);
+      }
+
+      res.status(201).json({ imported });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

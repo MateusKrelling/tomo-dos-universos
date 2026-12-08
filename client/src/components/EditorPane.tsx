@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Edit3, Columns, BookOpen, Check, Loader2, FileText } from 'lucide-react';
+import { X, Edit3, Columns, BookOpen, Check, Loader2, FileText, Table, ImagePlus } from 'lucide-react';
 import { NoteDetail, NoteSummary, OpenTab, PaneState, ViewMode } from '../types';
-import { MarkdownEditor } from './MarkdownEditor';
+import { MarkdownEditor, MarkdownEditorHandle } from './MarkdownEditor';
 import { WikiPreview } from './WikiPreview';
+import { api } from '../api';
 
 interface EditorPaneProps {
   pane: PaneState;
@@ -15,6 +16,22 @@ interface EditorPaneProps {
   onChangeViewMode: (tabId: string, mode: ViewMode) => void;
   onSaveContent: (universe: string, path: string, content: string) => Promise<void>;
   onClickWikilink: (universe: string, target: string) => void;
+}
+
+function buildMarkdownTable(cols: number, rows: number): string {
+  const header = `| ${Array.from({ length: cols }, (_, i) => `Coluna ${i + 1}`).join(' | ')} |`;
+  const sep = `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`;
+  const bodyRows = Array.from({ length: rows }, () => `| ${Array.from({ length: cols }, () => ' ').join(' | ')} |`);
+  return `\n${header}\n${sep}\n${bodyRows.join('\n')}\n`;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 
 export const EditorPane: React.FC<EditorPaneProps> = ({
@@ -32,8 +49,11 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   const activeTab: OpenTab | undefined = pane.tabs.find((t) => t.id === pane.activeTabId);
   const [draft, setDraft] = useState<string>('');
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const timerRef = useRef<number | null>(null);
   const loadedKeyRef = useRef<string>('');
+  const editorRef = useRef<MarkdownEditorHandle>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!activeNote) {
@@ -73,6 +93,19 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
         setSaveState('idle');
       }
     }, 600);
+  };
+
+  const handleUploadImage = async (file: File) => {
+    if (!activeTab) return;
+    const base64 = await fileToBase64(file);
+    const res = await api.uploadAsset(activeTab.universe, file.name, base64);
+    const alt = file.name.replace(/\.[^.]+$/, '');
+    editorRef.current?.insertAtCursor(`\n![${alt}](${res.path})\n`);
+  };
+
+  const handleInsertTable = (cols: number, rows: number) => {
+    editorRef.current?.insertAtCursor(buildMarkdownTable(cols, rows));
+    setTableMenuOpen(false);
   };
 
   // Strip frontmatter locally for instant live preview while typing in split mode
@@ -134,6 +167,60 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
             </div>
 
             <div className="pane-toolbar-right">
+              {(activeTab.viewMode === 'edit' || activeTab.viewMode === 'split') && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, position: 'relative' }}>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setTableMenuOpen((v) => !v)}
+                    title="Inserir tabela Markdown"
+                  >
+                    <Table size={14} /> Tabela
+                  </button>
+
+                  {tableMenuOpen && (
+                    <div className="table-popover" onMouseLeave={() => setTableMenuOpen(false)}>
+                      <div className="table-popover-title">Inserir tabela</div>
+                      {[
+                        [2, 2],
+                        [3, 3],
+                        [4, 4],
+                        [3, 5],
+                      ].map(([c, r]) => (
+                        <button
+                          key={`${c}x${r}`}
+                          type="button"
+                          className="context-menu-item"
+                          onClick={() => handleInsertTable(c, r)}
+                        >
+                          {c} colunas × {r} linhas
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => imageInputRef.current?.click()}
+                    title="Inserir imagem (ou cole com Ctrl+V)"
+                  >
+                    <ImagePlus size={14} /> Imagem
+                  </button>
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadImage(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              )}
+
               <span className={`save-badge ${saveState}`}>
                 {saveState === 'saving' && (
                   <>
@@ -176,10 +263,12 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
           <div className="pane-body">
             {(activeTab.viewMode === 'edit' || activeTab.viewMode === 'split') && (
               <MarkdownEditor
+                ref={editorRef}
                 value={draft}
                 notes={universeNotes}
                 onChange={handleEditorChange}
                 onClickWikilink={(target) => onClickWikilink(activeTab.universe, target)}
+                onUploadImage={handleUploadImage}
               />
             )}
 
@@ -187,6 +276,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
 
             {(activeTab.viewMode === 'read' || activeTab.viewMode === 'split') && (
               <WikiPreview
+                universe={activeTab.universe}
                 title={activeNote.title}
                 body={liveBody}
                 frontmatter={activeNote.frontmatter}

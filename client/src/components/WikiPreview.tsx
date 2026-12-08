@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { NoteSummary } from '../types';
 
 interface WikiPreviewProps {
+  universe: string;
   title: string;
   body: string;
   frontmatter: Record<string, unknown>;
@@ -58,6 +59,7 @@ function renderInfoboxValue(
 }
 
 export const WikiPreview: React.FC<WikiPreviewProps> = ({
+  universe,
   title,
   body,
   frontmatter,
@@ -115,6 +117,18 @@ export const WikiPreview: React.FC<WikiPreviewProps> = ({
                     {children}
                   </a>
                 );
+              },
+              img: ({ src, alt }) => {
+                const rawSrc = src ?? '';
+                const isExternal =
+                  rawSrc.startsWith('http://') ||
+                  rawSrc.startsWith('https://') ||
+                  rawSrc.startsWith('data:') ||
+                  rawSrc.startsWith('/api/');
+                const resolvedSrc = isExternal
+                  ? rawSrc
+                  : `/api/universes/${encodeURIComponent(universe)}/asset?path=${encodeURIComponent(rawSrc)}`;
+                return <img src={resolvedSrc} alt={alt ?? ''} loading="lazy" />;
               },
             }}
           >

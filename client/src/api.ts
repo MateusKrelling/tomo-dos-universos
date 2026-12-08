@@ -94,4 +94,24 @@ export const api = {
   },
 
   getGraph: (universe: string) => request<GraphData>(`/api/universes/${enc(universe)}/graph`),
+
+  uploadAsset: (universe: string, filename: string, dataBase64: string) =>
+    request<{ path: string; url: string }>(`/api/universes/${enc(universe)}/assets`, {
+      method: 'POST',
+      body: JSON.stringify({ filename, dataBase64 }),
+    }),
+
+  importFiles: (
+    universe: string,
+    payload: {
+      folder: string;
+      templateId: string;
+      extraTags: string[];
+      files: Array<{ name: string; content: string }>;
+    },
+  ) =>
+    request<{ imported: string[] }>(`/api/universes/${enc(universe)}/import`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

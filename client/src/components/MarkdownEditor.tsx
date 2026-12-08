@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -8,11 +8,16 @@ import { autocompletion, CompletionContext, CompletionResult } from '@codemirror
 import { tags } from '@lezer/highlight';
 import { NoteSummary } from '../types';
 
+export interface MarkdownEditorHandle {
+  insertAtCursor: (snippet: string) => void;
+}
+
 interface MarkdownEditorProps {
   value: string;
   notes: NoteSummary[];
   onChange: (nextValue: string) => void;
   onClickWikilink: (target: string) => void;
+  onUploadImage?: (file: File) => Promise<void>;
 }
 
 const obsidianHighlight = HighlightStyle.define([
@@ -48,115 +53,153 @@ const obsidianTheme = EditorView.theme(
   { dark: true },
 );
 
-export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
-  value,
-  notes,
-  onChange,
-  onClickWikilink,
-}) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<EditorView | null>(null);
-  const notesRef = useRef<NoteSummary[]>(notes);
-  const onChangeRef = useRef(onChange);
-  const onClickWikilinkRef = useRef(onClickWikilink);
+export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
+  ({ value, notes, onChange, onClickWikilink, onUploadImage }, ref) => {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const notesRef = useRef<NoteSummary[]>(notes);
+    const onChangeRef = useRef(onChange);
+    const onClickWikilinkRef = useRef(onClickWikilink);
+    const onUploadImageRef = useRef(onUploadImage);
 
-  notesRef.current = notes;
-  onChangeRef.current = onChange;
-  onClickWikilinkRef.current = onClickWikilink;
+    notesRef.current = notes;
+    onChangeRef.current = onChange;
+    onClickWikilinkRef.current = onClickWikilink;
+    onUploadImageRef.current = onUploadImage;
 
-  useEffect(() => {
-    if (!containerRef.current) return;
+    useImperativeHandle(ref, () => ({
+      insertAtCursor: (snippet: string) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: snippet },
+          selection: { anchor: from + snippet.length },
+        });
+        view.focus();
+      },
+    }));
 
-    const wikilinkCompletion = (context: CompletionContext): CompletionResult | null => {
-      const match = context.matchBefore(/\[\[[^\]\n]*/);
-      if (!match) return null;
-      const query = match.text.slice(2).toLowerCase();
-      const options = notesRef.current
-        .filter((n) => !query || n.title.toLowerCase().includes(query) || n.folder.toLowerCase().includes(query))
-        .slice(0, 25)
-        .map((n) => ({
-          label: n.title,
-          detail: n.folder || 'Raiz',
-          type: 'text',
-          apply: `${n.title}]]`,
-        }));
+    useEffect(() => {
+      if (!containerRef.current) return;
 
-      return {
-        from: match.from + 2,
-        options,
-        validFor: /^[^\]\n]*$/,
+      const wikilinkCompletion = (context: CompletionContext): CompletionResult | null => {
+        const match = context.matchBefore(/\[\[[^\]\n]*/);
+        if (!match) return null;
+        const query = match.text.slice(2).toLowerCase();
+        const options = notesRef.current
+          .filter((n) => !query || n.title.toLowerCase().includes(query) || n.folder.toLowerCase().includes(query))
+          .slice(0, 25)
+          .map((n) => ({
+            label: n.title,
+            detail: n.folder || 'Raiz',
+            type: 'text',
+            apply: `${n.title}]]`,
+          }));
+
+        return {
+          from: match.from + 2,
+          options,
+          validFor: /^[^\]\n]*$/,
+        };
       };
-    };
 
-    const ctrlClickHandler = EditorView.domEventHandlers({
-      mousedown: (event, view) => {
-        if (!event.ctrlKey && !event.metaKey) return false;
-        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-        if (pos === null) return false;
-        const line = view.state.doc.lineAt(pos);
-        const offset = pos - line.from;
-        const regex = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
-        for (const m of line.text.matchAll(regex)) {
-          const start = m.index ?? 0;
-          const end = start + m[0].length;
-          if (offset >= start && offset <= end && m[1]) {
+      const domHandlers = EditorView.domEventHandlers({
+        mousedown: (event, view) => {
+          if (!event.ctrlKey && !event.metaKey) return false;
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (pos === null) return false;
+          const line = view.state.doc.lineAt(pos);
+          const offset = pos - line.from;
+          const regex = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
+          for (const m of line.text.matchAll(regex)) {
+            const start = m.index ?? 0;
+            const end = start + m[0].length;
+            if (offset >= start && offset <= end && m[1]) {
+              event.preventDefault();
+              onClickWikilinkRef.current(m[1].trim());
+              return true;
+            }
+          }
+          return false;
+        },
+        paste: (event) => {
+          const items = event.clipboardData?.items;
+          if (!items || !onUploadImageRef.current) return false;
+          for (const item of items) {
+            if (item.type.startsWith('image/')) {
+              const file = item.getAsFile();
+              if (file) {
+                event.preventDefault();
+                void onUploadImageRef.current(file);
+                return true;
+              }
+            }
+          }
+          return false;
+        },
+        drop: (event) => {
+          const files = event.dataTransfer?.files;
+          if (!files || files.length === 0 || !onUploadImageRef.current) return false;
+          const imageFile = Array.from(files).find((f) => f.type.startsWith('image/'));
+          if (imageFile) {
             event.preventDefault();
-            onClickWikilinkRef.current(m[1].trim());
+            void onUploadImageRef.current(imageFile);
             return true;
           }
-        }
-        return false;
-      },
-    });
-
-    const state = EditorState.create({
-      doc: value,
-      extensions: [
-        history(),
-        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        markdown(),
-        syntaxHighlighting(obsidianHighlight),
-        obsidianTheme,
-        EditorView.lineWrapping,
-        placeholder('Comece a escrever... Use [[ para conectar notas do universo.'),
-        autocompletion({
-          override: [wikilinkCompletion],
-          activateOnTyping: true,
-        }),
-        ctrlClickHandler,
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            onChangeRef.current(update.state.doc.toString());
-          }
-        }),
-      ],
-    });
-
-    const view = new EditorView({
-      state,
-      parent: containerRef.current,
-    });
-    viewRef.current = view;
-
-    return () => {
-      view.destroy();
-      viewRef.current = null;
-    };
-    // Only recreate editor on mount; value syncing is handled below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Sync external value changes (e.g., switching tabs or external file edits)
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const current = view.state.doc.toString();
-    if (current !== value) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
+          return false;
+        },
       });
-    }
-  }, [value]);
 
-  return <div ref={containerRef} className="editor-host" />;
-};
+      const state = EditorState.create({
+        doc: value,
+        extensions: [
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          markdown(),
+          syntaxHighlighting(obsidianHighlight),
+          obsidianTheme,
+          EditorView.lineWrapping,
+          placeholder('Comece a escrever... Use [[ para conectar notas, cole imagens ou insira tabelas.'),
+          autocompletion({
+            override: [wikilinkCompletion],
+            activateOnTyping: true,
+          }),
+          domHandlers,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              onChangeRef.current(update.state.doc.toString());
+            }
+          }),
+        ],
+      });
+
+      const view = new EditorView({
+        state,
+        parent: containerRef.current,
+      });
+      viewRef.current = view;
+
+      return () => {
+        view.destroy();
+        viewRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const current = view.state.doc.toString();
+      if (current !== value) {
+        view.dispatch({
+          changes: { from: 0, to: current.length, insert: value },
+        });
+      }
+    }, [value]);
+
+    return <div ref={containerRef} className="editor-host" />;
+  },
+);
+
+MarkdownEditor.displayName = 'MarkdownEditor';
